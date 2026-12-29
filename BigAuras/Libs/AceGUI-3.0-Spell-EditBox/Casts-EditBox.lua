@@ -1,7 +1,7 @@
 local AceGUI = LibStub("AceGUI-3.0")
 do
 	local Type = "Cast_EditBox"
-	local Version = 1
+	local Version = 1001
 	local filterCache = {}
 	
 	local function spellFilter(self, spellID)
@@ -20,13 +20,14 @@ do
 		end
 		
 		-- Hide all spells without a cast time
-		filterCache[spellID] = select(7, GetSpellInfo(spellID)) > 0
+		filterCache[spellID] = (select(7, GetSpellInfo(spellID)) or 0) > 0
 		return filterCache[spellID]
 	end
 	
 	-- I know theres a better way of doing this than this, but not sure for the time being, works fine though!
 	local function Constructor()
-		local self = AceGUI:Create("Predictor_Base")
+		local self = AceGUI.WidgetRegistry.Predictor_Base()
+		self.type = Type
 		self.spellFilter = spellFilter
 		return self
 	end

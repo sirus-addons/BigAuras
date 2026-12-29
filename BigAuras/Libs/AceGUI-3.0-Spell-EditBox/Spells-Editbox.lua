@@ -1,12 +1,13 @@
 local AceGUI = LibStub("AceGUI-3.0")
 do
 	local Type = "Spell_EditBox"
-	local Version = 3
+	local Version = 1003
 
-	-- I know theres a better way of doing this than this, but not sure for the time being, works fine though!
 	local function Constructor()
-		return AceGUI:Create("Predictor_Base")
+		local self = AceGUI.WidgetRegistry.Predictor_Base()
+		self.type = Type
+		return self
 	end
-	
+
 	AceGUI:RegisterWidgetType(Type, Constructor, Version)
 end

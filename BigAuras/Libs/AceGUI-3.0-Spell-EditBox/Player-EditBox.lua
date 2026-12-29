@@ -1,7 +1,7 @@
 local AceGUI = LibStub("AceGUI-3.0")
 do
 	local Type = "Player_EditBox"
-	local Version = 1
+	local Version = 1001
 	local playerSpells = {}
 	local frame
 	
@@ -13,28 +13,33 @@ do
 		table.wipe(playerSpells)
 
 		for tab=2, GetNumSpellTabs() do
-			local offset = select(3, GetSpellTabInfo(tab))
-			for i=1, offset do
-				self.tooltip:SetSpell(i + offset, tab)
-				
-				local spellName, _, spellID = self.tooltip:GetSpell()
-				if( spellName ) then
-					playerSpells[spellID] = true
+			local _, _, offset, count, _, offspec = GetSpellTabInfo(tab)
+			if offset and count and (not offspec or offspec == 0) then
+				for i=offset + 1, offset + count do
+					local kind, spellID = GetSpellBookItemInfo(i, BOOKTYPE_SPELL)
+					if kind == "SPELL" and spellID then
+						playerSpells[spellID] = true
+					end
 				end
 			end
 		end
+		local loader = LibStub("AceGUI-3.0-SpellLoader")
+		for list in pairs(loader.predictors) do
+			if list.obj.type == Type and list.obj.editBox:HasFocus() then
+				list:Query()
+			end
+		end
 	end
-	
-	-- I know theres a better way of doing this than this, but not sure for the time being, works fine though!
+
 	local function Constructor()
-		local self = AceGUI:Create("Predictor_Base")
+		local self = AceGUI.WidgetRegistry.Predictor_Base()
+		self.type = Type
 		self.spellFilter = spellFilter
 
 		if( not frame ) then
 			frame = CreateFrame("Frame")
 			frame:RegisterEvent("SPELLS_CHANGED")
 			frame:SetScript("OnEvent", loadPlayerSpells)
-			frame.tooltip = self.tooltip
 			
 			loadPlayerSpells(frame)
 		end

@@ -57,11 +57,12 @@ function CircleCooldownControlFrame_OnUpdate(controlFrame, ...)
 end
 
 function CircleCooldownFrame_SetCooldown(self, start, duration, modRate)
+    if not start or not duration or duration <= 0 then return self:Clear() end
 	self.start = start;
     self.duration = duration;
     self.timeRemaining = (start + duration) - GetTime();
     self.fadeTime = 1.2;
-    self.Pause = false;
+    self.paused = false;
     self:Show();
 
     if self.Bling.texture.Anim:IsPlaying() then
@@ -128,22 +129,22 @@ function CircleCooldownMixin:Clear()
     self.duration = nil;
     self.endTime = nil;
     self.timeRemaining = nil;
-    self.Pause = false;
+    self.paused = false;
     self.rotation = nil;
 
     self:Hide();
 end
 
 function CircleCooldownMixin:IsPaused()
-    return self.Pause;
+    return self.paused;
 end
 
 function CircleCooldownMixin:Pause()
-    self.Pause = true;
+    self.paused = true;
 end
 
 function CircleCooldownMixin:Resume()
-    self.Pause = false;
+    self.paused = false;
 end
 
 function CircleCooldownMixin:SetCooldown(start, duration, modRate) -- modRate? LoL
@@ -187,10 +188,10 @@ function CircleCooldownMixin:SetText(seconds)
     local colorHexString = "ffffff";
     local text;
 
-    if ( seconds  > 3600 ) then
+    if seconds >= 3600 then
         text = WrapTextInColorCode(string.format("%.fh", hours),  self.textFormatted and "b2b2b2" or colorHexString);
         self:SetFormattedText("%s", text);
-    elseif ( seconds > 60 ) then
+    elseif seconds >= 60 then
         text = WrapTextInColorCode(string.format("%.fm", minutes), self.textFormatted and "ffffff" or colorHexString);
         self:SetFormattedText("%s", text);
     elseif ( seconds > 5 ) then
@@ -261,24 +262,25 @@ function CircleCooldownFrame_Set(self, start, duration, enable, forceShowDrawEdg
 end
 
 function CircleCooldownFrame_Clear(self)
-	self:Hide();
+	self:Clear();
 end
 
 function CircleCooldownFrame_SetDisplayAsPercentage(self, percentage)
 	local seconds = 100;	-- any number, really
+	self:SetCooldown(GetTime() - seconds * math.min(1, math.max(0, percentage)), seconds);
+	CircleCooldownFrame_OnUpdate(self, 0)
 	self:Pause();
-	self:SetCooldown(GetTime() - seconds * percentage, seconds);
 end
 
 function CircleCooldownFrame_OnUpdate(self, elapsed)
     local start, duration, enable = self:GetCooldown();
 
-    if not enable then -- it is on pause, we do nothing
+    if not enable or not duration or duration <= 0 then -- it is on pause, we do nothing
         return;
     end
 
     self.timeRemaining = self.timeRemaining - elapsed;
-    local percent = math.floor(( self.timeRemaining / duration) * 400);
+    local percent = math.min(400, math.floor((self.timeRemaining / duration) * 400));
 
     if ( percent > 0 ) then
 

@@ -1,5 +1,15 @@
-if OmniCC == nil then return end
+if not OmniCC or not OmniCC.Timer or not OmniCC.Timer.Get or not OmniCC.IsBlacklisted then return end
 local Timer = OmniCC.Timer;
+
+if Timer.TrackCooldown then
+	hooksecurefunc('CircleCooldownFrame_SetCooldown', function(frame, start, duration)
+		Timer:TrackCooldown(frame, start, duration)
+	end)
+	hooksecurefunc('CircleCooldownFrame_Clear', function(frame)
+		Timer:TrackCooldown(frame)
+	end)
+	return
+end
 
 --show the timer if the cooldown is shown
 local function cooldown_OnShow(self)
@@ -46,6 +56,8 @@ end
 
 local function AddOmniCC(self, start, duration)
 	if OmniCC:IsBlacklisted(self) then
+		local timer = Timer:Get(self)
+		if timer then timer:Stop() end
 		return
 	end
 
@@ -55,10 +67,14 @@ local function AddOmniCC(self, start, duration)
 	end
 
 	--hide cooldown model as necessary
-	self:SetAlpha(OmniCC:ShowingCooldownModels() and 1 or 0)
+	if OmniCC.UpdateCooldownModel then
+		OmniCC:UpdateCooldownModel(self)
+	else
+		self:SetAlpha(OmniCC:ShowingCooldownModels() and 1 or 0)
+	end
 
 
-	if start > 0 and duration >= OmniCC:GetMinDuration() then
+	if start and duration and start > 0 and duration > 0 and duration >= OmniCC:GetMinDuration() then
 		(Timer:Get(self) or Timer:New(self)):Start(start, duration)
 	--stop timer
 	else

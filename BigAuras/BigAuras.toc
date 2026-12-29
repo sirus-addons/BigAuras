@@ -1,6 +1,6 @@
-## Interface: 30300
+## Interface: 50400
 ## Title: BigAuras
-## Author: Qblolz
+## Author: Sirus
 ## Notes: |@Version: 7@|
 ## Version: 1.0.18
 ## SavedVariables: BigAurasDB
