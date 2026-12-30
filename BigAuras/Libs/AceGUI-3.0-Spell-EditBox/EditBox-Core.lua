@@ -2,7 +2,7 @@
 local AceGUI = LibStub("AceGUI-3.0")
 do
 	local Type = "Predictor_Base"
-	local Version = 1
+	local Version = 1001
 	local PREDICTOR_ROWS = 10
 	local SpellData = LibStub("AceGUI-3.0-SpellLoader")
 	local tooltip
@@ -15,25 +15,23 @@ do
 	}
 
 	local function OnAcquire(self)
+		self.generation = (self.generation or 0) + 1
 		self:SetHeight(26)
 		self:SetWidth(200)
 		self:SetDisabled(false)
 		self:SetLabel()
 		self.showButton = true
-		
-		SpellData:RegisterPredictor(self.predictFrame)
-		SpellData:StartLoading()
+		self.useRanks = false
+		self:SetText("")
 	end
 	
 	local function OnRelease(self)
+		self.generation = self.generation + 1
 		self.frame:ClearAllPoints()
 		self.frame:Hide()
-		self.predictFrame:Hide()
-		self.spellFilter = nil
-
+		self:SetText("")
+		if self.type == Type then self.spellFilter = nil end
 		self:SetDisabled(false)
-
-		SpellData:UnregisterPredictor(self.predictFrame)
 	end
 			
 	local function Control_OnEnter(this)
@@ -45,14 +43,19 @@ do
 	end
 		
 	local function Predictor_Query(self)
-		for _, button in pairs(self.buttons) do button:Hide() end
+		local selected = self.selectedButton and self.buttons[self.selectedButton].spellID
+		self.selectedButton = nil
+		for _, button in pairs(self.buttons) do
+			if GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+			button:Hide()
+		end
 		for k in pairs(alreadyAdded) do alreadyAdded[k] = nil end
 		
-		local query = "^" .. string.lower(self.obj.editBox:GetText())
+		local query = string.lower(self.obj.editBox:GetText())
 		
 		local activeButtons = 0
 		for spellID, name in pairs(SpellData.spellList) do
-			if( not alreadyAdded[name] and string.match(name, query) and ( not self.obj.spellFilter or self.obj.spellFilter(self.obj, spellID) ) ) then
+			if( not alreadyAdded[name] and string.find(name, query, 1, true) == 1 and ( not self.obj.spellFilter or self.obj.spellFilter(self.obj, spellID) ) ) then
 				activeButtons = activeButtons + 1
 
 				local button = self.buttons[activeButtons]
@@ -71,12 +74,11 @@ do
 				button:Show()
 				
 				-- Highlight if needed
-				if( activeButtons ~= self.selectedButton ) then
+				if selected == spellID then
+					self.selectedButton = activeButtons
+					button:LockHighlight()
+				else
 					button:UnlockHighlight()
-
-					if( GameTooltip:IsOwned(button) ) then
-						GameTooltip:Hide()
-					end
 				end
 				
 				-- Ran out of text to suggest :<
@@ -95,10 +97,14 @@ do
 	end
 				
 	local function ShowButton(self)
-		if( self.lastText ~= "" ) then
-			self.predictFrame.selectedButton = nil
+		if self.disabled then return end
+		self.predictFrame.selectedButton = nil
+		if self.lastText ~= "" then
+			SpellData:RegisterPredictor(self.predictFrame)
+			SpellData:StartLoading()
 			Predictor_Query(self.predictFrame)
 		else
+			SpellData:UnregisterPredictor(self.predictFrame)
 			self.predictFrame:Hide()
 		end
 			
@@ -112,39 +118,24 @@ do
 		self.button:Hide()
 		self.editBox:SetTextInsets(0, 0, 3, 3)
 
+		SpellData:UnregisterPredictor(self.predictFrame)
 		self.predictFrame.selectedButton = nil
 		self.predictFrame:Hide()
 	end
 
 	local function Predictor_OnHide(self)
-		-- Allow users to use arrows to go back and forth again without the fix
-		self.obj.editBox:SetAltArrowKeyMode(false)
-		
 		-- Make sure the tooltip isn't kept open if one of the buttons was using it
 		for _, button in pairs(self.buttons) do
 			if( GameTooltip:IsOwned(button) ) then
 				GameTooltip:Hide()
 			end
 		end
-		
-		-- Reset all bindings set on this predictor
-		ClearOverrideBindings(self)
-	end
-
-	local function Predictor_OnShow(self)
-		-- If the user is using an edit box in a configuration, they will live without arrow keys while the predictor
-		-- is opened, this also is the only way of getting up/down arrow for browsing the predictor to work.
-		self.obj.editBox:SetAltArrowKeyMode(true)
-		
-		local name = self:GetName()
-		SetOverrideBindingClick(self, true, "DOWN", name, 1)
-		SetOverrideBindingClick(self, true, "UP", name, -1)
-		SetOverrideBindingClick(self, true, "LEFT", name, "LEFT")
-		SetOverrideBindingClick(self, true, "RIGHT", name, "RIGHT")
+		self.selectedButton = nil
 	end
 	
 	local function EditBox_OnEnterPressed(this)
 		local self = this.obj
+		if self.disabled then return end
 
 		-- Something is selected in the predictor, use that value instead of whatever is in the input box
 		if( self.predictFrame.selectedButton ) then
@@ -152,63 +143,63 @@ do
 			return
 		end
 	
+		local generation = self.generation
 		local cancel = self:Fire("OnEnterPressed", this:GetText())
+		if self.generation ~= generation then return end
 		if( not cancel ) then
 			HideButton(self)
 		end
 
 		-- Reactive the cursor, odds are if someone is adding spells they are adding more than one
 		-- and if they aren't, it can't hurt anyway.
-		self.editBox:SetFocus()
+		if self.frame:IsVisible() and not self.disabled then self.editBox:SetFocus() end
 	end
 
 	local function EditBox_OnEscapePressed(this)
+		HideButton(this.obj)
 		this:ClearFocus()
 	end
 
-	-- When using SetAltArrowKeyMode the ability to move the cursor with left and right arrows is disabled
-	-- this reenables that so the user doesn't notice anything wrong
-	local function EditBox_FixCursorPosition(self, direction)
-		self:SetCursorPosition(self:GetCursorPosition() + (direction == "RIGHT" and 1 or -1))
-	end
-	
 	local function EditBox_OnReceiveDrag(this)
 		local self = this.obj
+		if self.disabled then return end
 		local type, id, info = GetCursorInfo()
-		if( type == "spell" ) then
-			local name, rank = GetSpellName(id, info)
-			if( self.useRanks and rank and rank ~= "" ) then
-				name = string.format("%s (%s)", name, rank)
-			end
-			
-			self:SetText(name)
-			self:Fire("OnEnterPressed", name)
-			ClearCursor()
+		if type ~= "spell" then return end
+		local name, rank = GetSpellBookItemName(id, info)
+		if not name then return end
+		if self.useRanks and rank and rank ~= "" then
+			name = string.format("%s (%s)", name, rank)
 		end
-		
-		HideButton(self)
-		AceGUI:ClearFocus()
+		self:SetText(name)
+		ClearCursor()
+		local generation = self.generation
+		self:Fire("OnEnterPressed", name)
+		if self.generation == generation then AceGUI:ClearFocus() end
 	end
 	
 	local function EditBox_OnTextChanged(this)
 		local self = this.obj
 		local value = this:GetText()
 		if( value ~= self.lastText ) then
-			self:Fire("OnTextChanged", value)
 			self.lastText = value
+			local generation = self.generation
+			self:Fire("OnTextChanged", value)
+			if self.generation ~= generation or self.lastText ~= value then return end
 			
 			ShowButton(self)
 		end
 	end
 
 	local function EditBox_OnEditFocusLost(self)
-		Predictor_OnHide(self.obj.predictFrame)
-	end
-	
-	local function EditBox_OnEditFocusGained(self)
-		if( self.obj.predictFrame:IsVisible() ) then
-			Predictor_OnShow(self.obj.predictFrame)
+		local list = self.obj.predictFrame
+		SpellData:UnregisterPredictor(list)
+		list.selectedButton = nil
+		if list:IsVisible() and IsMouseButtonDown("LeftButton") then
+			for _, row in ipairs(list.buttons) do
+				if row:IsVisible() and row:IsMouseOver() then return end
+			end
 		end
+		list:Hide()
 	end
 	
 	local function Button_OnClick(this)
@@ -223,6 +214,7 @@ do
 	local function SetDisabled(self, disabled)
 		self.disabled = disabled
 		if( disabled ) then
+			HideButton(self)
 			self.editBox:EnableMouse(false)
 			self.editBox:ClearFocus()
 			self.editBox:SetTextColor(0.5, 0.5, 0.5)
@@ -258,14 +250,10 @@ do
 		end
 	end
 	
-	local function Predictor_OnMouseDown(self, direction)
-		-- Fix the cursor positioning if left or right arrow key was used
-		if( direction == "LEFT" or direction == "RIGHT" ) then
-			EditBox_FixCursorPosition(self.editBox, direction)
-			return
-		end
-		
-		self.selectedButton = (self.selectedButton or 0) + direction
+	local function EditBox_OnArrowPressed(editBox, key)
+		local self = editBox.obj.predictFrame
+		if not self:IsVisible() or (key ~= "UP" and key ~= "DOWN") then return end
+		self.selectedButton = (self.selectedButton or 0) + (key == "UP" and -1 or 1)
 		if( self.selectedButton > self.activeButtons ) then
 			self.selectedButton = 1
 		elseif( self.selectedButton <= 0 ) then
@@ -291,8 +279,15 @@ do
 	end
 				
 	local function Spell_OnClick(self)
+		local obj = self.parent.obj
+		if obj.disabled or not self:IsVisible() then return end
+		if obj.spellFilter and not obj:spellFilter(self.spellID) then
+			HideButton(obj)
+			return
+		end
 		local name, rank = GetSpellInfo(self.spellID)
-		if( self.useRanks and rank and rank ~= "" ) then
+		if not name then return end
+		if( obj.useRanks and rank and rank ~= "" ) then
 			name = string.format("%s (%s)", name, rank)
 		end
 		
@@ -312,7 +307,8 @@ do
 	
 	local function Spell_OnLeave(self)
 		self:UnlockHighlight()
-		GameTooltip:Hide()
+		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+		if not self.editBox:HasFocus() then self.parent:Hide() end
 	end
 
 	local function Constructor()
@@ -388,7 +384,7 @@ do
 		self.SetDisabled = SetDisabled
 		self.SetText = SetText
 		self.SetLabel = SetLabel
-		
+		self.SetUseRanks = SetUseRanks
 		self.frame = frame
 		self.predictFrame = predictFrame
 		self.editBox = editBox
@@ -415,11 +411,9 @@ do
 		
 		self.tooltip = tooltip
 
-		-- EditBoxes override the OnKeyUp/OnKeyDown events so that they can function, meaning in order to make up and down
-		-- arrow navigation of the menu work, I have to do some trickery with temporary bindings.
-		predictFrame:SetScript("OnMouseDown", Predictor_OnMouseDown)
 		predictFrame:SetScript("OnHide", Predictor_OnHide)
-		predictFrame:SetScript("OnShow", Predictor_OnShow)
+		editBox:SetScript("OnArrowPressed", EditBox_OnArrowPressed)
+		editBox:SetScript("OnHide", function(this) HideButton(this.obj) end)
 		
 		editBox:SetScript("OnEnter", Control_OnEnter)
 		editBox:SetScript("OnLeave", Control_OnLeave)
@@ -431,7 +425,6 @@ do
 		editBox:SetScript("OnTextChanged", EditBox_OnTextChanged)
 		editBox:SetScript("OnReceiveDrag", EditBox_OnReceiveDrag)
 		editBox:SetScript("OnMouseDown", EditBox_OnReceiveDrag)
-		editBox:SetScript("OnEditFocusGained", EditBox_OnEditFocusGained)
 		editBox:SetScript("OnEditFocusLost", EditBox_OnEditFocusLost)
 
 		editBox:SetTextInsets(0, 0, 3, 3)

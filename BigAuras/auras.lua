@@ -30,6 +30,18 @@ BigAurasCategories = {
    },
 }
 BigAurasSpells.spells = {
+        [115078] = {category = "crowdControl",priority = 1},
+        [119381] = {category = "crowdControl",priority = 1},
+        [119392] = {category = "crowdControl",priority = 1},
+        [115295] = {category = "defensive",priority = 1},
+        [116849] = {category = "defensive",priority = 1},
+        [115176] = {category = "defensive",priority = 1},
+        [131523] = {parent = 115176},
+        [115203] = {category = "defensive",priority = 1},
+        [120954] = {parent = 115203},
+        [122278] = {category = "defensive",priority = 1},
+        [122783] = {category = "defensive",priority = 1},
+        [137562] = {category = "defensive",priority = 1},
     --totalImmunity
         [642] = {category = "totalImmunity",priority = 1},
         [45438] = {category = "totalImmunity",priority = 1},

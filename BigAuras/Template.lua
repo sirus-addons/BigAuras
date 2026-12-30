@@ -60,7 +60,7 @@ BigAuras.anchors2frames = {
         ["Perl"] = "Perl_Party_MemberFrame1_Portrait",
         ["XPerl"] = "XPerl_party1portraitFrameportrait",
         ["ElvUI"] = "ElvUF_PartyGroup1UnitButton1",
-        ["ShadowedUnitFrames"] = "SUFHeaderpartyUnitButton2"
+        ["ShadowedUnitFrames"] = "SUFHeaderpartyUnitButton1"
     },
     ["party2"] = {
         ["Blizzard"] = "PartyMemberFrame2Portrait",
@@ -207,129 +207,69 @@ function BigAuras:roundFloat(value)
 end
 
 local auraFilters = {"HARMFUL", "HELPFUL"}
+local function ClearAura(frame)
+    frame.showingSpellID = nil
+    frame.showingSpellPriority = nil
+    frame.showingCategoryPriority = nil
+    frame.showingSpellDuration = nil
+    frame.showingSpellExpirationTime = nil
+    frame.Icon:SetTexture(nil)
+    frame:Hide()
+end
+
 local function DETECT_UNIT_AURA(self, unit)
-    if self.db and not self.db.enable then return end
-    if unit ~= self.unit then return end
-
-    local frame = self
-    for _, auraFilter in ipairs(auraFilters) do
-        for i = 1, 40 do
-            local _, _, icon, _, _, duration, expirationTime, _, _, _, spellID = UnitAura(unit, i, auraFilter)
-            if spellID ~= nil then
-                local categoryPriority, spellPriority
-                local spellData = BigAuras:GetSpellDataBySpellID(unit, spellID)
-                if spellData ~= nil then
-                    categoryPriority = spellData.categoryPriority
-                    spellPriority = spellData.spellPriority
-                end
-
-                if spellPriority and spellPriority > 0 and categoryPriority and categoryPriority > 0 then
-                    local hasAura = frame.auraTrackerStorage[spellID] and frame.auraTrackerStorage[spellID].status
-
-                    frame.auraTrackerStorage[spellID] = {
-                        categoryPriority = categoryPriority,
-                        spellPriority = spellPriority,
-                        status = false,
-                        auraFilter = auraFilter,
-                        expirationTime = expirationTime,
-                    }
-
-                    if (not hasAura and not frame.showingSpellID)
-                            or (hasAura and not frame.showingSpellID)
-                            or (frame.showingSpellID and (frame.showingCategoryPriority < categoryPriority or (frame.showingCategoryPriority == categoryPriority and frame.showingSpellPriority < spellPriority)))
-                            or (frame.showingSpellID and frame.showingSpellID == spellID and frame.showingSpellExpirationTime > expirationTime)
-                            or (frame.showingSpellID and frame.showingCategoryPriority == categoryPriority and frame.showingSpellPriority == spellPriority and frame.showingSpellExpirationTime < expirationTime)
-                    then
-                        frame.showingSpellID = spellID
-                        frame.showingSpellPriority = spellPriority
-                        frame.showingCategoryPriority = categoryPriority
-                        frame.showingSpellDuration = duration
-                        frame.showingSpellExpirationTime = expirationTime
-
-                        if frame.db.unlock or BigAuras.db.profile.anchor ~= "Blizzard" or frame.compact then
-                            frame.Icon:SetTexture(icon)
-                        else
-                            if (BigAuras:support_s_Arena() or BigAuras:IsGladdyLoaded()) and BigAuras:isArenaUnit(unit) then
-                                frame.Icon:SetTexture(icon)
-                            else
-                                SetPortraitToTexture(frame.Icon, icon)
-                            end
-                        end
-
-                        frame:SetTime(expirationTime, duration)
-                        frame:SetMovable(false)
-                        frame:EnableMouse(false)
-                        frame:EnableMouseWheel(false)
-                    end
+    if unit ~= self.unit or self.testMode then return end
+    if self.detached or not self.db.enable or not UnitExists(unit) then return ClearAura(self) end
+    local bestID, bestIcon, bestDuration, bestExpiration
+    local category, priority = 0, 0
+    for _, filter in ipairs(auraFilters) do
+        for i = 1, 255 do
+            local name, _, icon, _, _, duration, expires, _, _, _, spellID = UnitAura(unit, i, filter)
+            if not name then break end
+            local data = BigAuras:GetSpellDataBySpellID(unit, spellID)
+            if data and data.categoryPriority > 0 and data.spellPriority > 0 then
+                local c, p = data.categoryPriority, data.spellPriority
+                expires = expires or 0
+                if c > category or (c == category and (p > priority or
+                    (p == priority and (expires > bestExpiration or
+                    (expires == bestExpiration and spellID == self.showingSpellID))))) then
+                    category, priority = c, p
+                    bestID, bestIcon, bestDuration, bestExpiration = spellID, icon, duration or 0, expires
                 end
             end
         end
     end
-
-    for spellID, spellData in pairs(frame.auraTrackerStorage) do
-        if not spellData.status then
-            frame.auraTrackerStorage[spellID].status = true
-        else
-            frame.auraTrackerStorage[spellID] = nil
-
-            if frame.showingSpellID == spellID then
-                frame.showingSpellID = nil
-                frame.showingSpellPriority = nil
-                frame.showingCategoryPriority = nil
-                frame.showingSpellDuration = nil
-                frame.showingSpellExpirationTime = nil
-                frame:UNIT_AURA(unit)
-                break
-            end
-        end
+    if not bestID then return ClearAura(self) end
+    if self:IsShown() and self.showingSpellID == bestID and self.showingSpellDuration == bestDuration
+        and self.showingSpellExpirationTime == bestExpiration and self.showingCategoryPriority == category
+        and self.showingSpellPriority == priority and self.Icon:GetTexture() == bestIcon then return end
+    self.showingSpellID = bestID
+    self.showingSpellPriority = priority
+    self.showingCategoryPriority = category
+    self.showingSpellDuration = bestDuration
+    self.showingSpellExpirationTime = bestExpiration
+    if self.squareIcon then
+        self.Icon:SetTexture(bestIcon)
+    else
+        SetPortraitToTexture(self.Icon, bestIcon)
     end
-
-    if not frame.showingCategoryPriority and not frame.testMode then
-        frame:Hide()
-    end
+    self:SetTime(bestExpiration, bestDuration)
 end
 
-local function PLAYER_TARGET_CHANGED()
-    local frame = BigAuras:getOrCreate("target")
-    if frame then
-        frame:UNIT_AURA("target")
-    end
+local function RefreshUnit(unit)
+    local frame = BigAuras.frames[unit]
+    if frame then frame:UNIT_AURA(unit) end
 end
 
-local function PLAYER_FOCUS_CHANGED()
-    local frame = BigAuras:getOrCreate("focus")
-    if frame then
-        frame:UNIT_AURA("focus")
+local function RefreshAnchors()
+    if not BigAuras.db then return end
+    if InCombatLockdown() then
+        BigAuras.pendingLayout = true
+        for unit in pairs(BigAuras.frames) do RefreshUnit(unit) end
+        return
     end
-end
-
-local function PLAYER_ENTERING_WORLD(self)
-    self.Icon:SetTexture(nil)
-    self.auraTrackerStorage = {}
-    self.showingSpellID = nil
-    self.showingSpellPriority = nil
-    self.showingCategoryPriority = nil
-    self.showingSpellDuration = nil
-    self.showingSpellExpirationTime = nil
-end
-
-local function UPDATE_PARTY_ANCHORS()
-    if BigAuras.db.profile.anchor ~= "Blizzard" then return end
-
-    for i = 1, 4 do
-        local unit = "party" .. i
-        local frame = BigAuras.frames[unit]
-
-        if frame and frame.db.enable and not frame.db.unlock then
-            local parent = BigAuras:GetParent(unit)
-
-            if parent and parent ~= frame:GetParent() then
-                BigAuras:getOrCreate(unit)
-                PLAYER_ENTERING_WORLD(frame)
-                frame:UNIT_AURA(unit)
-            end
-        end
-    end
+    BigAuras.pendingLayout = nil
+    for _, unit in ipairs(units) do BigAuras:getOrCreate(unit) end
 end
 
 local function SetCooldownTime(self, expiration, duration)
@@ -360,29 +300,6 @@ local function SetCircuitCooldownTime(self, expiration, duration)
     end
 end
 
-local function UPDATE_BATTLEFIELD_STATUS(_, index)
-    local status, _, _, _, _, teamSize, _, _, _, _ = GetBattlefieldStatus(index)
-    local instanceType = select(2, IsInInstance())
-    if ((instanceType == "arena" or GetNumArenaOpponents() > 0) and status == "active") then
-        if ( teamSize > 0 ) then
-            for _, unit in pairs(BigAuras:GetUnits()) do
-                local frame = BigAuras:getOrCreate(unit)
-
-                if frame then
-                    frame.PLAYER_ENTERING_WORLD = PLAYER_ENTERING_WORLD
-                    if unit == "target" then
-                        frame:RegisterEvent("PLAYER_TARGET_CHANGED")
-                        frame.PLAYER_TARGET_CHANGED = PLAYER_TARGET_CHANGED
-                    elseif unit == "focus" then
-                        frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
-                        frame.PLAYER_FOCUS_CHANGED = PLAYER_FOCUS_CHANGED
-                    end
-                end
-            end
-        end
-    end
-end
-
 function BigAuras:OnInitialize()
     local _def = {
         enable = true,
@@ -403,44 +320,36 @@ function BigAuras:OnInitialize()
     self.db.RegisterCallback(self, "OnProfileCopied", "RefreshProfile")
     self.db.RegisterCallback(self, "OnProfileReset", "RefreshProfile")
 	
-	if self.db.profile["minimap"] == nil then
-		self.db.profile = CopyTable(self.defaults.profile)
-	end
-
-    for _, unit in pairs(self:GetUnits()) do
-        local frame = self:getOrCreate(unit)
-
-        if frame then
-            frame.PLAYER_ENTERING_WORLD = PLAYER_ENTERING_WORLD
-            if unit == "target" then
-                frame:RegisterEvent("PLAYER_TARGET_CHANGED")
-                frame.PLAYER_TARGET_CHANGED = PLAYER_TARGET_CHANGED
-            elseif unit == "focus" then
-                frame:RegisterEvent("PLAYER_FOCUS_CHANGED")
-                frame.PLAYER_FOCUS_CHANGED = PLAYER_FOCUS_CHANGED
-            end
-        end
-    end
+    RefreshAnchors()
 
     if CompactPartyFrame and CompactPartyFrame.RefreshMembers then
-        hooksecurefunc(CompactPartyFrame, "RefreshMembers", UPDATE_PARTY_ANCHORS)
+        hooksecurefunc(CompactPartyFrame, "RefreshMembers", RefreshAnchors)
     end
 end
 
 function BigAuras:RefreshProfile()
-    for _, unit in pairs(self:GetUnits()) do
-        local frame = self.frames[unit]
-
-        if frame then
-            frame.db = self.db.profile[unit]
-        end
-
-        self:getOrCreate(unit)
+    if self.icon then self.icon:Refresh("BigAuras", self.db.profile.minimap) end
+    for unit, frame in pairs(self.frames) do
+        frame.testMode = false
+        frame.UnitText:Hide()
+        frame.db = self.db.profile[unit]
     end
+    RefreshAnchors()
+    if self.RefreshOptions then self:RefreshOptions() end
 end
 
 function BigAuras:getOrCreate(unit, test)
+    local existing = self.frames[unit]
+    if InCombatLockdown() then
+        self.pendingLayout = true
+        return existing
+    end
     if not self.db.profile[unit].enable then
+        if existing then
+            existing.testMode = false
+            existing.UnitText:Hide()
+            ClearAura(existing)
+        end
         return
     end
 
@@ -448,23 +357,21 @@ function BigAuras:getOrCreate(unit, test)
     local parentForExecPosition
     local compact
 
+    test = test or (existing and existing.testMode)
     if self:IsGladdyLoaded() and self:isArenaUnit(unit) then
         parent = _G['GladdyAura_' .. unit]
-        portrait = nil
-        if parent then
-            parentForExecPosition = parent.frame
-        end
-    else
-        parent, portrait, parentForExecPosition = self:GetParent(unit)
-        compact = parentForExecPosition ~= nil and not self.db.profile[unit].unlock
-        test = test or (self.frames[unit] and self.frames[unit].testMode)
-
-        if self.db.profile[unit].unlock or (test and compact and self:isArenaUnit(unit) and not parent:IsVisible()) then
-            parent = UIParent
-        end
+        parentForExecPosition = parent and parent.frame
     end
-
-    if parent == nil then
+    if not parent then parent, portrait, parentForExecPosition = self:GetParent(unit) end
+    compact = parentForExecPosition ~= nil and not self.db.profile[unit].unlock
+    if self.db.profile[unit].unlock or (test and (not parent or not parent:IsVisible())) then
+        parent = UIParent
+    end
+    if not parent then
+        if existing then
+            existing.detached = true
+            ClearAura(existing)
+        end
         return
     end
 
@@ -472,23 +379,11 @@ function BigAuras:getOrCreate(unit, test)
 
     if not self.frames[unit] then
         self.frames[unit] = frame
-        frame.auraTrackerStorage = {}
-        frame.showingSpellID = nil
-        frame.showingSpellPriority = nil
-        frame.showingCategoryPriority = nil
-        frame.showingSpellDuration = nil
-        frame.showingSpellExpirationTime = nil
-
         frame.db = self.db.profile[unit]
         frame.unit = unit
         frame.testMode = false
 
-        frame:RegisterEvent("UNIT_AURA")
         frame.UNIT_AURA = DETECT_UNIT_AURA
-        frame:SetScript("OnEvent", function(_self, _event, ...)
-            _self[_event](_self, ...)
-        end)
-
         frame:SetParent(parent)
 
         frame.UnitText:SetPoint("BOTTOM", frame, "TOP")
@@ -506,95 +401,49 @@ function BigAuras:getOrCreate(unit, test)
         frame = self.frames[unit]
     end
 
+    frame.db = self.db.profile[unit]
+    frame.detached = nil
     frame.compact = compact
-
-    if frame.db.unlock or parent == UIParent then
-        frame:ClearAllPoints()
-        frame:SetParent(parent)
-        frame:SetScale(1)
+    frame.squareIcon = not portrait or frame.db.unlock or self.db.profile.anchor ~= "Blizzard"
+        or (unit:match("^arena%d$") and self:support_s_Arena())
+    frame:ClearAllPoints()
+    frame.CircuitCooldown:ClearAllPoints()
+    frame.Cooldown:ClearAllPoints()
+    if frame:GetParent() ~= parent then frame:SetParent(parent) end
+    frame:SetAlpha(frame.db.alpha)
+    frame:SetScale(1)
+    if parent == UIParent then
         frame:SetPoint("CENTER", frame.db.offsetX, frame.db.offsetY)
         frame:SetSize(frame.db.size, frame.db.size)
-        frame:SetAlpha(frame.db.alpha)
-
-        frame.CircuitCooldown:SetAllPoints()
-        frame.Cooldown:SetAllPoints()
         frame:SetFrameLevel(100)
     else
-        if frame:GetParent() ~= parent then
-            frame:SetParent(parent)
-        end
-
-        frame:SetAlpha(frame.db.alpha)
-        if portrait and self.db.profile.anchor == "Blizzard" then
-            portrait:SetDrawLayer("BACKGROUND")
-
-            frame:SetFrameLevel(parent:GetFrameLevel())
-            frame:SetScale(parent:GetScale())
-            frame:SetAllPoints(portrait)
-
-            if (self:support_s_Arena() and self:isArenaUnit(frame.unit)) then
-                frame.CircuitCooldown:ClearAllPoints()
-                frame.CircuitCooldown:SetPoint("TOPLEFT", portrait, 0, 0)
-                frame.CircuitCooldown:SetPoint("BOTTOMRIGHT", portrait, 0, 0)
-
-                frame.Cooldown:ClearAllPoints()
-                frame.Cooldown:SetPoint("TOPLEFT", portrait, 0, 0)
-                frame.Cooldown:SetPoint("BOTTOMRIGHT", portrait, 0, 0)
-            else
-                frame.CircuitCooldown:ClearAllPoints()
-                frame.CircuitCooldown:SetPoint("TOPLEFT", portrait, 3, -3)
-                frame.CircuitCooldown:SetPoint("BOTTOMRIGHT", portrait, -3, 3)
-
-                frame.Cooldown:ClearAllPoints()
-                frame.Cooldown:SetPoint("TOPLEFT", portrait, 3, -3)
-                frame.Cooldown:SetPoint("BOTTOMRIGHT", portrait, -3, 3)
-            end
-        else
-            if parentForExecPosition then
-                frame:SetFrameLevel(parentForExecPosition:GetFrameLevel() + 10)
-                frame:SetScale(parentForExecPosition:GetScale())
-                frame:SetAllPoints(parentForExecPosition)
-
-                frame.Cooldown:SetAllPoints(parentForExecPosition)
-                frame.CircuitCooldown:SetAllPoints(parentForExecPosition)
-            else
-                frame:SetFrameLevel(parent:GetFrameLevel() + 10)
-                frame:SetScale(parent:GetScale())
-                frame:SetAllPoints(parent)
-
-                frame.Cooldown:SetAllPoints(parent)
-                frame.CircuitCooldown:SetAllPoints(parent)
-            end
-        end
+        local anchor = portrait or parentForExecPosition or parent
+        frame:SetAllPoints(anchor)
+        frame:SetFrameLevel((anchor.GetFrameLevel and anchor:GetFrameLevel() or parent:GetFrameLevel()) + 1)
     end
-
-    frame.Cooldown:Show()
-    frame.CircuitCooldown:Hide()
-    frame.SetTime = SetCooldownTime
-
-    if
-        (
-            self.db.profile.anchor == "Blizzard" and
-            not frame.db.unlock
-        ) or
-        (frame.db.unlock and not frame.db.showSwipe)
-    then
-        if (self:isArenaUnit(frame.unit) and not self:support_s_Arena()) or frame.compact then
-            --dump
-        else
-            frame.Cooldown:Hide()
-            frame.CircuitCooldown:Show()
-            frame.CircuitCooldown:SetDrawSwipe(frame.db.showSwipe)
-            frame.SetTime = SetCircuitCooldownTime
-        end
+    local inset = frame.squareIcon and 0 or 3
+    for _, timer in ipairs({frame.CircuitCooldown, frame.Cooldown}) do
+        timer:SetPoint("TOPLEFT", frame, inset, -inset)
+        timer:SetPoint("BOTTOMRIGHT", frame, -inset, inset)
+        timer:Hide()
     end
-
-    if not frame.testMode then
-        frame.Cooldown:Hide()
-        frame.CircuitCooldown:Hide()
-        frame:Hide()
+    if not frame.squareIcon or not frame.db.showSwipe then
+        frame.CircuitCooldown:SetDrawSwipe(frame.db.showSwipe)
+        frame.SetTime = SetCircuitCooldownTime
+    else
+        frame.SetTime = SetCooldownTime
     end
-
+    local movable = frame.testMode and frame.db.unlock or false
+    frame:SetMovable(movable)
+    frame:EnableMouse(movable)
+    frame:EnableMouseWheel(movable)
+    if movable then self:SetupDrag(frame, frame) end
+    if frame.testMode then
+        frame:SetTime(frame.testExpiration or 0, frame.testDuration or 0)
+    else
+        ClearAura(frame)
+        frame:UNIT_AURA(unit)
+    end
     return frame
 end
 
@@ -603,12 +452,10 @@ function BigAuras:SetupDrag(frame, frameToClick, frameToMove)
         frameToMove = frameToClick
     end
 
-    if not frame or (frame and not frame.testMode) then
-        return
-    end
-
+    if not frame or not frame.testMode or frameToClick.dragHooked then return end
+    frameToClick.dragHooked = true
     frameToClick:HookScript("OnMouseDown", function()
-        if IsShiftKeyDown() and IsControlKeyDown() and not frameToMove.isMoving then
+        if frame.testMode and frame.db.unlock and IsShiftKeyDown() and IsControlKeyDown() and not frameToMove.isMoving then
             if InCombatLockdown() then
                 print("BigAuras: Must leave combat to do that.")
                 return
@@ -620,8 +467,6 @@ function BigAuras:SetupDrag(frame, frameToClick, frameToMove)
     end)
 
     frameToClick:HookScript("OnMouseUp", function()
-        if InCombatLockdown() then return end
-
         if frameToMove.isMoving then
             frameToMove:StopMovingOrSizing()
             frameToMove.isMoving = false
@@ -645,19 +490,30 @@ function BigAuras:SetupDrag(frame, frameToClick, frameToMove)
 end
 
 function BigAuras:GetParent(unit)
-    if not self.anchors2frames[unit] or not self.anchors2frames[unit][self.db.profile.anchor] then
-        return
-    end
-
-    if self.db.profile.anchor == "Blizzard" and EditModeManagerFrame
-        and ((self:isArenaUnit(unit) and not IsAddOnLoaded("sArena")) or (unit:find("^party") and EditModeManagerFrame:UseRaidStylePartyFrames()))
-    then
-        local member, slot = self:GetCompactFrame(unit)
-
-        if member then
-            return member, nil, slot
+    if self.db.profile.anchor == "Blizzard" then
+        local arena = unit:match("^arena(%d)$")
+        local pet = unit:match("^arenapet(%d)$")
+        if arena or pet then
+            local action = _G[(arena and "sArenaEnemyFrame" or "sArenaEnemyPetFrame") .. (arena or pet)]
+            local display = action and action.displayFrame
+            if display and display.classPortrait then return display, display.classPortrait end
         end
+        local party = unit:match("^party(%d)$")
+        if arena or (party and EditModeManagerFrame and EditModeManagerFrame:UseRaidStylePartyFrames()) then
+            local member, slot = self:GetCompactFrame(unit)
+            if member and slot then return member, nil, slot end
+        end
+        local frame = (unit == "player" and PlayerFrame) or (unit == "pet" and PetFrame)
+            or (unit == "target" and TargetFrame) or (unit == "focus" and FocusFrame)
+        local petIndex = unit:match("^partypet(%d)$")
+        if party or petIndex then
+            frame = _G["PartyMemberFrame" .. (party or petIndex)]
+            if frame and petIndex then frame = frame.PetFrame end
+        end
+        local icon = frame and (frame.portrait or frame.Portrait or (frame.PlayerFrameContainer and frame.PlayerFrameContainer.PlayerPortrait))
+        if icon then return icon:GetParent(), icon end
     end
+    if not self.anchors2frames[unit] or not self.anchors2frames[unit][self.db.profile.anchor] then return end
 
     local parent, portrait = self.anchors2frames[unit][self.db.profile.anchor]
     local GetAnchor = {
@@ -712,13 +568,13 @@ end
 function BigAuras:GetCompactFrame(unit)
     local id = tonumber(unit:match("^arena(%d)$"))
 
-    if id and CompactArenaFrame then
+    if id and CompactArenaFrame and CompactArenaFrame.memberUnitFrames then
         local member = CompactArenaFrame.memberUnitFrames[id]
 
         return member, member and member.DebuffFrame
     elseif unit:find("^party%d$") and CompactPartyFrame and CompactPartyFrame.memberUnitFrames then
         for _, member in ipairs(CompactPartyFrame.memberUnitFrames) do
-            if member.unit == unit then
+            if member.unit == unit or member.unitToken == unit then
                 return member, member.centerStatusIcon
             end
         end
@@ -740,27 +596,12 @@ function BigAuras:GetSpellDataBySpellID(unit, targetSpellID)
 
     local profile = self.db.profile[unit]
 
-    local _spellData
-    if profile.spells[targetSpellID] then
-        local  _spell = profile.spells[targetSpellID]
-
-        if _spell.parent then
-            _spell = profile.spells[_spell.parent]
-
-            if not _spell then
-                return nil
-            end
-        end
-
-        _spellData = {
-            spellPriority = _spell.priority,
-            categoryPriority = profile.categories[_spell.category].priority,
-        }
-
-        return _spellData
+    local spell = profile.spells[targetSpellID]
+    if spell and spell.parent then spell = profile.spells[spell.parent] end
+    local category = spell and profile.categories[spell.category]
+    if category then
+        return {spellPriority = tonumber(spell.priority) or 0, categoryPriority = tonumber(category.priority) or 0}
     end
-
-    return nil
 end
 
 function BigAuras:isArenaUnit(unit)
@@ -775,30 +616,36 @@ function BigAuras:IsGladdyLoaded()
     return nil
 end
 
-local function HIDE_UNUSED()
-    for index, _frame in pairs(BigAuras.frames) do
-        if not UnitExists(_frame.unit) then
-            _frame:Hide()
-            _frame.Icon:SetTexture(nil)
-            _frame.auraTrackerStorage = {}
-            _frame.showingSpellID = nil
-            _frame.showingSpellPriority = nil
-            _frame.showingCategoryPriority = nil
-            _frame.showingSpellDuration = nil
-            _frame.showingSpellExpirationTime = nil
-        end
-    end
-end
-
 BigAuras.events = CreateFrame("Frame")
-BigAuras.events:RegisterEvent("UPDATE_BATTLEFIELD_STATUS")
-BigAuras.events:RegisterEvent("PLAYER_ENTERING_WORLD")
-BigAuras.events:RegisterEvent("PARTY_MEMBERS_CHANGED")
-BigAuras.events:RegisterEvent("GROUP_JOINED")
-BigAuras.events.UPDATE_BATTLEFIELD_STATUS = UPDATE_BATTLEFIELD_STATUS
-BigAuras.events.PLAYER_ENTERING_WORLD = HIDE_UNUSED
-BigAuras.events.PARTY_MEMBERS_CHANGED = HIDE_UNUSED
-BigAuras.events.GROUP_JOINED = HIDE_UNUSED
-BigAuras.events:SetScript("OnEvent", function(_self, _event, ...)
-    _self[_event](_self, ...)
+for _, event in ipairs({"PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "UNIT_PET", "UNIT_AURA",
+    "ARENA_OPPONENT_UPDATE", "UPDATE_BATTLEFIELD_STATUS", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED",
+    "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "ADDON_LOADED"}) do
+    BigAuras.events:RegisterEvent(event)
+end
+BigAuras.events:SetScript("OnEvent", function(_, event, unit)
+    if not BigAuras.db then return end
+    if event == "UNIT_AURA" then
+        RefreshUnit(unit)
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        RefreshUnit("target")
+    elseif event == "PLAYER_FOCUS_CHANGED" then
+        RefreshUnit("focus")
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        for _, frame in pairs(BigAuras.frames) do
+            if frame.testMode then
+                frame.testMode = false
+                frame.UnitText:Hide()
+                frame:EnableMouse(false)
+                frame:EnableMouseWheel(false)
+                ClearAura(frame)
+                frame:UNIT_AURA(frame.unit)
+                BigAuras.pendingLayout = true
+            end
+        end
+    elseif event == "PLAYER_REGEN_ENABLED" then
+        if BigAuras.pendingLayout then RefreshAnchors() end
+    elseif event ~= "ADDON_LOADED" or unit == "sArena" or unit == "Gladdy"
+        or unit == "Blizzard_ArenaUI" or unit == "ElvUI" or unit == "ShadowedUnitFrames" or unit:match("^XPerl") then
+        RefreshAnchors()
+    end
 end)
